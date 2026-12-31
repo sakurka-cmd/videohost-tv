@@ -426,6 +426,10 @@ fun PlayerScreen(repo: VideoHostRepository, target: PlaybackTarget, onClose: () 
         return player
     }
 
+    LaunchedEffect(Unit) {
+        currentPlayer = buildPlayer(currentVideoId, subtitleLanguages, subtitleMode)
+    }
+
     fun saveProgressAndClose() {
         cancelSeekHold()
         centerHoldJob?.cancel(); centerHoldJob = null

@@ -2,7 +2,7 @@
 
 Native Android TV application for [VideoHost](https://github.com/sakurka-cmd/videohost) — viewing only (no upload or playlist-create features). Built with Kotlin + Jetpack Compose + Media3 ExoPlayer.
 
-Current version: **2.8.0** (versionCode 36). Playback is implemented entirely in Compose (`PlayerScreen`) — there is no `PlayerActivity` or XML layout.
+Current version: **2.8.1** (versionCode 37). Playback is implemented entirely in Compose (`PlayerScreen`) — there is no `PlayerActivity` or XML layout.
 
 ## Features
 
@@ -173,6 +173,9 @@ app/src/main/java/com/videohost/tv/
 - Bulk progress endpoint `/api/me/progress` requires an updated backend; the app falls back to per-video requests
 
 ## Changelog
+
+### v2.8.1 (2026-12-31)
+- **fix(player):** initialize ExoPlayer when the player screen opens; fixes missing initial playback after navigation.
 
 ### v2.8.0 (2026-12-31)
 - **UX/UI review pass:** dark UTube theme, typography scale (>=12 sp), safe-area padding, skeleton/error/empty states, splash screen.
