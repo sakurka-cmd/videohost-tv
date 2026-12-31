@@ -1,7 +1,15 @@
 package com.videohost.tv.ui.screens.home
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -19,13 +27,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,13 +44,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,368 +71,465 @@ import com.videohost.tv.data.model.AllMarksEntry
 import com.videohost.tv.data.model.PlaylistFull
 import com.videohost.tv.data.model.PlaylistGroup
 import com.videohost.tv.data.model.VideoItem
+import com.videohost.tv.data.model.WatchProgress
 import com.videohost.tv.logging.AppLogger
+import com.videohost.tv.ui.components.ConfirmDialog
 import com.videohost.tv.ui.components.VideoContextMenu
+import com.videohost.tv.ui.theme.UTubeColors
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+
+private const val CARD_WIDTH_DP = 300
+private const val CARD_HEIGHT_DP = 169
+private const val SCREEN_H_PADDING_DP = 32
 
 @Composable
 fun HomeScreen(
     repo: VideoHostRepository,
-    onPlayVideo: (playlistId: String?, videoId: String, allIds: List<String>, allTitles: List<String>, allHasSubtitles: List<Boolean>) -> Unit,
+    onPlayVideo: (
+        playlistId: String?,
+        videoId: String,
+        allIds: List<String>,
+        allTitles: List<String>,
+        allHasSubtitles: List<Boolean>,
+        allSubtitleLanguages: List<List<String>>,
+    ) -> Unit,
     onOpenSettings: () -> Unit,
     onLogout: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var playlists by remember { mutableStateOf<List<PlaylistFull>>(emptyList()) }
     var allVideos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     var continueWatching by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     var marksMap by remember { mutableStateOf<Map<String, AllMarksEntry>>(emptyMap()) }
+    var progressMap by remember { mutableStateOf<Map<String, WatchProgress>>(emptyMap()) }
     var playlistGroups by remember { mutableStateOf<List<PlaylistGroup>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-    // Sort direction and hide-watched are persisted to DataStore so the user's
-    // choice survives app restarts (closes cms756q74 + cms7577du).
     var sortDesc by remember { mutableStateOf(false) }
     var hideWatched by remember { mutableStateOf(false) }
-    // Whether the current user can delete videos (ADMIN or canDeleteVideos=true).
-    // Drives visibility of the '🗑 Удалить видео' item in the long-press menu.
+    var favoritesOnly by remember { mutableStateOf(false) }
     var canDeleteVideos by remember { mutableStateOf(false) }
     var baseUrl by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
+    var searchOpen by remember { mutableStateOf(false) }
 
-    // Restore persisted UI preferences on first composition.
+    var contextMenuVideo by remember { mutableStateOf<VideoItem?>(null) }
+    var pendingDeleteVideo by remember { mutableStateOf<VideoItem?>(null) }
+    var pendingMarkAllPlaylist by remember { mutableStateOf<PlaylistFull?>(null) }
+
     LaunchedEffect(Unit) {
         sortDesc = repo.getSortDesc()
         hideWatched = repo.getHideWatched()
     }
 
-    // Long-press context menu state
-    var contextMenuVideo by remember { mutableStateOf<VideoItem?>(null) }
+    suspend fun loadProgress(api: VideoHostApi, vids: List<VideoItem>): Map<String, WatchProgress> =
+        coroutineScope {
+            try {
+                val bulk = api.getMyProgress()
+                return@coroutineScope bulk.progress.associate { entry ->
+                    entry.videoId to WatchProgress(
+                        positionSec = entry.positionSec,
+                        durationSec = entry.durationSec,
+                        updatedAt = entry.updatedAt,
+                    )
+                }
+            } catch (e: Exception) {
+                AppLogger.i("HomeScreen", "bulk progress unavailable: ${e.message}")
+            }
+            vids.chunked(8).flatMap { chunk ->
+                chunk.map { v ->
+                    async {
+                        try {
+                            val p = api.getProgress(v.id)
+                            if (p.positionSec > 0f) v.id to p else null
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }.awaitAll()
+            }.filterNotNull().toMap()
+        }
+
+    fun computeContinue(vids: List<VideoItem>, progress: Map<String, WatchProgress>): List<VideoItem> {
+        return vids.mapNotNull { v ->
+            val p = progress[v.id] ?: return@mapNotNull null
+            val dur = p.durationSec?.takeIf { it > 0f } ?: v.duration?.takeIf { it > 0f }
+            val pos = p.positionSec
+            when {
+                pos <= 5f -> null
+                dur != null && pos >= dur * 0.95f -> null
+                else -> v
+            }
+        }.sortedByDescending { progress[it.id]?.updatedAt ?: "" }
+            .take(20)
+    }
 
     suspend fun reloadMarks() {
         try {
-            val api = repo.getApi()
-            val resp = api.getAllMarks()
-            marksMap = resp.marks.associateBy { mark -> mark.videoId }
+            val marks = repo.getApi().getAllMarks().marks.associateBy { it.videoId }
+            if (marksMap != marks) marksMap = marks
         } catch (e: Exception) {
             AppLogger.w("HomeScreen", "reloadMarks failed: ${e.message}")
         }
     }
 
-    suspend fun loadContinueWatching(api: VideoHostApi, vids: List<VideoItem>): List<VideoItem> = coroutineScope {
-        vids.chunked(8).flatMap { chunk ->
-            chunk.map { v ->
-                async {
-                    try {
-                        val p = api.getProgress(v.id)
-                        if (p.positionSec > 5f) v else null
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-            }.awaitAll()
-        }.filterNotNull()
-    }
-
-    LaunchedEffect(Unit) {
-        AppLogger.i("HomeScreen", "LaunchedEffect init")
+    suspend fun loadAll(initial: Boolean, silent: Boolean = false) {
+        if (initial) {
+            loading = true
+            error = null
+        }
         try {
             baseUrl = repo.serverUrlFlow.first()
             val api = repo.getApi()
             val me = api.me()
             if (!me.isApproved) {
-                error = "Аккаунт не одобрен администратором"
+                error = context.getString(R.string.home_not_approved)
                 loading = false
-                return@LaunchedEffect
+                return
             }
-            // ADMIN role always has delete permission; USER accounts need
-            // canDeleteVideos=true (toggled by admin in the user panel).
             canDeleteVideos = me.canDeleteVideos
             AppLogger.i("HomeScreen", "user=${me.username} role=${me.role} canDeleteVideos=${me.canDeleteVideos}")
             val pls = api.listPlaylists()
             val vids = api.listVideos()
-            playlists = pls
-            allVideos = vids
-            AppLogger.i("HomeScreen", "loaded ${pls.size} playlists, ${vids.size} videos")
-            // Load groups (best-effort — endpoint may not exist on older backends)
-            try {
-                playlistGroups = api.listPlaylistGroups()
+            val groups = try {
+                api.listPlaylistGroups()
             } catch (e: Exception) {
                 AppLogger.w("HomeScreen", "listPlaylistGroups failed: ${e.message}")
-                playlistGroups = emptyList()
+                playlistGroups
             }
-            // Build "Continue watching" in bounded parallel batches.
-            continueWatching = loadContinueWatching(api, vids)
-            reloadMarks()
+            val marks = try {
+                api.getAllMarks().marks.associateBy { it.videoId }
+            } catch (e: Exception) {
+                AppLogger.w("HomeScreen", "getAllMarks failed: ${e.message}")
+                marksMap
+            }
+            val progress = loadProgress(api, vids)
+            val cont = computeContinue(vids, progress)
+
+            if (playlists != pls) playlists = pls
+            if (allVideos != vids) allVideos = vids
+            if (playlistGroups != groups) playlistGroups = groups
+            if (marksMap != marks) marksMap = marks
+            if (progressMap != progress) progressMap = progress
+            if (continueWatching != cont) continueWatching = cont
+            error = null
             loading = false
-            AppLogger.i("HomeScreen", "init done, loading=false")
+            AppLogger.i("HomeScreen", "loaded ${pls.size} playlists, ${vids.size} videos")
         } catch (e: Exception) {
-            AppLogger.e("HomeScreen", "init failed", e)
-            error = "Не удалось загрузить данные: ${e.message ?: "неизвестная ошибка"}"
-            loading = false
+            AppLogger.e("HomeScreen", "load failed", e)
+            if (!silent || allVideos.isEmpty()) {
+                error = context.getString(R.string.home_loading_error, e.message ?: "—")
+                loading = false
+            }
         }
     }
 
-    // Auto-refresh every 30 seconds
+    LaunchedEffect(Unit) {
+        loadAll(initial = true)
+    }
+
     LaunchedEffect(Unit) {
         while (true) {
-            kotlinx.coroutines.delay(30000)
-            try {
-                val api = repo.getApi()
-                val pls = api.listPlaylists()
-                val vids = api.listVideos()
-                playlists = pls
-                allVideos = vids
-                try { playlistGroups = api.listPlaylistGroups() } catch (_: Exception) {}
-                // Refresh "Continue watching" too, so progress changes from
-                // other devices appear without a full screen reload.
-                continueWatching = loadContinueWatching(api, vids)
-                reloadMarks()
-            } catch (_: Exception) {}
+            delay(30000)
+            if (!loading) loadAll(initial = false, silent = true)
         }
     }
 
-    // Long-press menu handlers
-    val onToggleWatched: () -> Unit = {
-        val v = contextMenuVideo
-        if (v != null) {
-            scope.launch {
-                try {
-                    val api = repo.getApi()
-                    val current = marksMap[v.id]?.myWatched == true
-                    api.putMarks(v.id, MarkUpdateRequest(watched = !current))
-                    reloadMarks()
-                    AppLogger.i("HomeScreen", "toggle watched for ${v.id} → ${!current}")
-                } catch (e: Exception) {
-                    AppLogger.e("HomeScreen", "toggle watched failed", e)
-                }
-            }
+    fun rowFilter(videos: List<VideoItem>): List<VideoItem> {
+        var out = videos
+        if (favoritesOnly) out = out.filter { marksMap[it.id]?.myFavorite == true }
+        if (hideWatched) out = out.filter { marksMap[it.id]?.myWatched != true }
+        return out
+    }
+
+    fun sortedPlaylistVideos(pl: PlaylistFull): List<VideoItem> {
+        return if (sortDesc) {
+            pl.items.sortedByDescending { it.order }.map { it.video }
+        } else {
+            pl.items.sortedBy { it.order }.map { it.video }
         }
     }
-    val onToggleFavorite: () -> Unit = {
-        val v = contextMenuVideo
-        if (v != null) {
-            scope.launch {
-                try {
-                    val api = repo.getApi()
-                    val current = marksMap[v.id]?.myFavorite == true
-                    api.putMarks(v.id, MarkUpdateRequest(favorite = !current))
-                    reloadMarks()
-                    AppLogger.i("HomeScreen", "toggle favorite for ${v.id} → ${!current}")
-                } catch (e: Exception) {
-                    AppLogger.e("HomeScreen", "toggle favorite failed", e)
-                }
-            }
-        }
+
+    fun playList(playlistId: String?, videos: List<VideoItem>, video: VideoItem) {
+        val queue = videos.ifEmpty { listOf(video) }
+        onPlayVideo(
+            playlistId,
+            video.id,
+            queue.map { it.id },
+            queue.map { it.title },
+            queue.map { it.hasSubtitles },
+            queue.map { it.subtitleLanguages },
+        )
     }
+
+    val continueFiltered = if (favoritesOnly) {
+        continueWatching.filter { marksMap[it.id]?.myFavorite == true }
+    } else {
+        continueWatching
+    }
+    val recentlyFiltered = rowFilter(allVideos.take(20))
+    val knownGroupIds = playlistGroups.map { it.id }.toSet()
+    val ungroupedRows = playlists
+        .filter { it.groupId == null || it.groupId !in knownGroupIds }
+        .mapNotNull { pl ->
+            val vids = rowFilter(sortedPlaylistVideos(pl))
+            if (vids.isEmpty()) null else pl to vids
+        }
+    val groupedRows = playlistGroups.mapNotNull { g ->
+        val rows = playlists.filter { it.groupId == g.id }.mapNotNull { pl ->
+            val vids = rowFilter(sortedPlaylistVideos(pl))
+            if (vids.isEmpty()) null else pl to vids
+        }
+        if (rows.isEmpty()) null else g to rows
+    }
+    val hasContent = continueFiltered.isNotEmpty() || recentlyFiltered.isNotEmpty() ||
+        ungroupedRows.isNotEmpty() || groupedRows.isNotEmpty()
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0F0F10)),
+            .background(UTubeColors.Background),
     ) {
         when {
-            loading -> {
-                CircularProgressIndicator(
-                    modifier = Modifier.align(Alignment.Center),
-                    color = Color(0xFFEF4444),
-                )
-            }
+            loading -> HomeSkeleton()
             error != null -> {
                 Column(
-                    modifier = Modifier.align(Alignment.Center).padding(32.dp),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(48.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
-                    Text(error!!, color = Color.White, fontSize = 18.sp)
-                    Spacer(Modifier.height(16.dp))
-                    Button(
-                        onClick = {
-                            kotlinx.coroutines.MainScope().launch {
-                                repo.clearSession()
-                                onLogout()
-                            }
-                        },
-                    ) {
-                        Text("Сменить аккаунт")
+                    Text(
+                        text = error ?: "",
+                        color = UTubeColors.TextPrimary,
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(
+                            onClick = { scope.launch { loadAll(initial = true) } },
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = UTubeColors.BrandRed,
+                                contentColor = Color.White,
+                            ),
+                        ) {
+                            Text(stringResource(R.string.action_retry))
+                        }
+                        Button(
+                            onClick = onOpenSettings,
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = UTubeColors.SurfaceVariant,
+                                contentColor = UTubeColors.TextPrimary,
+                            ),
+                        ) {
+                            Text(stringResource(R.string.home_server_settings))
+                        }
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    repo.clearSession()
+                                    onLogout()
+                                }
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = UTubeColors.SurfaceVariant,
+                                contentColor = UTubeColors.TextPrimary,
+                            ),
+                        ) {
+                            Text(stringResource(R.string.home_change_account))
+                        }
                     }
                 }
             }
             else -> {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    Box(
+                    // Header: logo, title, brand hint, search/settings.
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
+                            .padding(
+                                start = SCREEN_H_PADDING_DP.dp,
+                                end = SCREEN_H_PADDING_DP.dp,
+                                top = 24.dp,
+                                bottom = 10.dp,
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AsyncImage(model = R.mipmap.ic_launcher, contentDescription = "UTube", modifier = Modifier.size(28.dp))
+                        AsyncImage(
+                            model = R.mipmap.ic_launcher,
+                            contentDescription = stringResource(R.string.app_name),
+                            modifier = Modifier.size(44.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
                             Text(
-                                "UTube",
-                                color = Color.White,
-                                fontSize = 24.sp,
+                                stringResource(R.string.app_name),
+                                color = UTubeColors.TextPrimary,
+                                style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
                             )
+                            Text(
+                                stringResource(R.string.home_first_run_hint),
+                                color = UTubeColors.TextMuted,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        Button(
-                            onClick = onOpenSettings,
-                            modifier = Modifier.align(Alignment.CenterEnd),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF1F1F23),
-                                contentColor = Color.White,
-                            ),
-                        ) {
-                            Text("Настройки")
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            HeaderButton(
+                                label = stringResource(R.string.action_search),
+                                active = searchOpen,
+                                onClick = { searchOpen = true },
+                            )
+                            HeaderButton(
+                                label = stringResource(R.string.action_settings),
+                                active = false,
+                                onClick = onOpenSettings,
+                            )
                         }
-                        Button(
+                    }
+
+                    // Filter bar.
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = SCREEN_H_PADDING_DP.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        HeaderButton(
+                            label = stringResource(if (sortDesc) R.string.home_sort_new else R.string.home_sort_old),
+                            active = false,
                             onClick = {
                                 sortDesc = !sortDesc
                                 scope.launch { repo.setSortDesc(sortDesc) }
                             },
-                            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 100.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF1F1F23),
-                                contentColor = Color.White,
-                            ),
-                        ) {
-                            Text(if (sortDesc) "↓ Новые" else "↑ Старые", fontSize = 13.sp)
-                        }
-                        Button(
+                        )
+                        HeaderToggle(
+                            label = stringResource(R.string.home_hide_watched),
+                            active = hideWatched,
                             onClick = {
                                 hideWatched = !hideWatched
                                 scope.launch { repo.setHideWatched(hideWatched) }
                             },
-                            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 210.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (hideWatched) Color(0xFFEF4444) else Color(0xFF1F1F23),
-                                contentColor = Color.White,
-                            ),
-                        ) {
-                            Text(if (hideWatched) "👁 Скрыть" else "👁 Все", fontSize = 13.sp)
+                        )
+                        HeaderToggle(
+                            label = stringResource(R.string.home_favorites),
+                            active = favoritesOnly,
+                            onClick = { favoritesOnly = !favoritesOnly },
+                        )
+                        Spacer(Modifier.weight(1f))
+                        if (favoritesOnly) {
+                            Text(
+                                stringResource(R.string.home_favorites) + " · " + marksMap.values.count { it.myFavorite },
+                                color = UTubeColors.Favorite,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
                         }
                     }
 
                     LazyColumn(
-                        // focusGroup() constrains Compose's 2D focus search to within
-                        // this LazyColumn. Without it, when the user scrolls past the
-                        // visible items (e.g. pressing Down 10+ times), Compose tries
-                        // to find the next focusable element via beyond-bounds layout —
-                        // which crashes on detached parents with
-                        // "LayoutCoordinate operations are only valid when isAttached is true"
-                        // (a known Compose Foundation <1.7 bug).
-                        modifier = Modifier.focusGroup(),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
-                        contentPadding = PaddingValues(bottom = 32.dp),
+                        modifier = Modifier.focusGroup().fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(24.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 40.dp),
                     ) {
-                        // hideWatched filter — when on, drop any video that ANY user has marked as watched.
-                        // "Продолжить просмотр" (continue watching) row is intentionally NOT filtered,
-                        // because the user explicitly wants to resume those.
-                        if (continueWatching.isNotEmpty()) {
+                        if (!hasContent) {
+                            item {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 80.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = if (favoritesOnly) {
+                                            stringResource(R.string.home_no_favorites)
+                                        } else {
+                                            stringResource(R.string.home_empty)
+                                        },
+                                        color = UTubeColors.TextSecondary,
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (continueFiltered.isNotEmpty()) {
                             item {
                                 VideoRow(
-                                    title = "Продолжить просмотр",
-                                    videos = continueWatching,
+                                    title = stringResource(R.string.home_continue_watching),
+                                    videos = continueFiltered,
                                     baseUrl = baseUrl,
                                     marksMap = marksMap,
-                                    onItemClick = { v ->
-                                        onPlayVideo(null, v.id, continueWatching.map { it.id }, continueWatching.map { it.title }, continueWatching.map { it.hasSubtitles })
-                                    },
+                                    progressMap = progressMap,
+                                    showProgressTime = true,
+                                    onItemClick = { v -> playList(null, continueFiltered, v) },
                                     onItemLongPress = { v -> contextMenuVideo = v },
                                 )
                             }
                         }
-                        val recentlyAdded = if (hideWatched) {
-                            allVideos.take(20).filter { marksMap[it.id]?.watchedByAny != true }
-                        } else {
-                            allVideos.take(20)
-                        }
-                        if (recentlyAdded.isNotEmpty()) {
+
+                        if (recentlyFiltered.isNotEmpty()) {
                             item {
                                 VideoRow(
-                                    title = "Недавно добавленные",
-                                    videos = recentlyAdded,
+                                    title = stringResource(R.string.home_recently_added),
+                                    videos = recentlyFiltered,
                                     baseUrl = baseUrl,
                                     marksMap = marksMap,
-                                    onItemClick = { v ->
-                                        onPlayVideo(null, v.id, recentlyAdded.map { it.id }, recentlyAdded.map { it.title }, recentlyAdded.map { it.hasSubtitles })
-                                    },
+                                    progressMap = progressMap,
+                                    onItemClick = { v -> playList(null, recentlyFiltered, v) },
                                     onItemLongPress = { v -> contextMenuVideo = v },
                                 )
                             }
                         }
-                        // Playlists without a group
-                        val ungroupedPlaylists = playlists.filter { it.groupId == null }
-                        for (pl in ungroupedPlaylists) {
-                            val plVideos = if (sortDesc) {
-                                pl.items.sortedByDescending { it.order }.map { it.video }
-                            } else {
-                                pl.items.sortedBy { it.order }.map { it.video }
-                            }.let { vids ->
-                                if (hideWatched) vids.filter { marksMap[it.id]?.watchedByAny != true } else vids
+
+                        for ((pl, plVideos) in ungroupedRows) {
+                            item(key = "playlist-${pl.id}") {
+                                val unwatched = plVideos.count { marksMap[it.id]?.myWatched != true }
+                                VideoRow(
+                                    title = pl.name,
+                                    videos = plVideos,
+                                    baseUrl = baseUrl,
+                                    marksMap = marksMap,
+                                    progressMap = progressMap,
+                                    onItemClick = { v -> playList(pl.id, plVideos, v) },
+                                    onItemLongPress = { v -> contextMenuVideo = v },
+                                    onMarkAllWatched = if (unwatched > 0) {
+                                        { pendingMarkAllPlaylist = pl }
+                                    } else null,
+                                    unwatchedCount = unwatched,
+                                )
                             }
-                            if (plVideos.isNotEmpty()) {
-                                item {
+                        }
+
+                        for ((group, rows) in groupedRows) {
+                            item(key = "group-${group.id}") {
+                                GroupHeader(group = group)
+                            }
+                            for ((pl, plVideos) in rows) {
+                                item(key = "playlist-${pl.id}") {
+                                    val unwatched = plVideos.count { marksMap[it.id]?.myWatched != true }
                                     VideoRow(
                                         title = pl.name,
                                         videos = plVideos,
                                         baseUrl = baseUrl,
                                         marksMap = marksMap,
-                                        onItemClick = { v ->
-                                            onPlayVideo(pl.id, v.id, plVideos.map { it.id }, plVideos.map { it.title }, plVideos.map { it.hasSubtitles })
-                                        },
+                                        progressMap = progressMap,
+                                        onItemClick = { v -> playList(pl.id, plVideos, v) },
                                         onItemLongPress = { v -> contextMenuVideo = v },
-                                        onMarkAllWatched = {
-                                            scope.launch {
-                                                try {
-                                                    val api = repo.getApi()
-                                                    api.markAllWatched(pl.id)
-                                                    reloadMarks()
-                                                } catch (_: Exception) {}
-                                            }
-                                        },
+                                        onMarkAllWatched = if (unwatched > 0) {
+                                            { pendingMarkAllPlaylist = pl }
+                                        } else null,
+                                        unwatchedCount = unwatched,
                                     )
-                                }
-                            }
-                        }
-                        // Grouped playlists
-                        for (g in playlistGroups) {
-                            val groupPlaylists = playlists.filter { it.groupId == g.id }
-                            if (groupPlaylists.isEmpty()) continue
-                            item {
-                                GroupHeader(group = g)
-                            }
-                            for (pl in groupPlaylists) {
-                                val plVideos = if (sortDesc) {
-                                    pl.items.sortedByDescending { it.order }.map { it.video }
-                                } else {
-                                    pl.items.sortedBy { it.order }.map { it.video }
-                                }.let { vids ->
-                                    if (hideWatched) vids.filter { marksMap[it.id]?.watchedByAny != true } else vids
-                                }
-                                if (plVideos.isNotEmpty()) {
-                                    item {
-                                        VideoRow(
-                                            title = pl.name,
-                                            videos = plVideos,
-                                            baseUrl = baseUrl,
-                                            marksMap = marksMap,
-                                            onItemClick = { v ->
-                                                onPlayVideo(pl.id, v.id, plVideos.map { it.id }, plVideos.map { it.title }, plVideos.map { it.hasSubtitles })
-                                            },
-                                            onItemLongPress = { v -> contextMenuVideo = v },
-                                            onMarkAllWatched = {
-                                                scope.launch {
-                                                    try {
-                                                        val api = repo.getApi()
-                                                        api.markAllWatched(pl.id)
-                                                        reloadMarks()
-                                                    } catch (_: Exception) {}
-                                                }
-                                            },
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -426,53 +538,118 @@ fun HomeScreen(
             }
         }
 
-        // Long-press context menu overlay
+        // Context menu overlay
         contextMenuVideo?.let { v ->
             val marks = marksMap[v.id]
             VideoContextMenu(
                 video = v,
-                watched = marks?.watchedByAny == true,
-                favorite = marks?.favoriteByAny == true,
-                onToggleWatched = onToggleWatched,
-                onToggleFavorite = onToggleFavorite,
-                onPlay = {
-                    // Play within the row's context (find which list it belongs to)
-                    val list = continueWalkingListFor(v, continueWatching, allVideos, playlists)
-                    onPlayVideo(null, v.id, list.map { it.id }, list.map { it.title }, list.map { it.hasSubtitles })
-                },
-                canDeleteVideos = canDeleteVideos,
-                onDeleteVideo = {
-                    val videoId = v.id
-                    val videoTitle = v.title
+                watched = marks?.myWatched == true,
+                favorite = marks?.myFavorite == true,
+                onToggleWatched = {
                     scope.launch {
                         try {
                             val api = repo.getApi()
-                            api.deleteVideo(videoId)
-                            AppLogger.i("HomeScreen", "Deleted video $videoId ($videoTitle)")
-                            // Remove from local state immediately so the UI
-                            // updates without waiting for the 30s auto-refresh.
-                            allVideos = allVideos.filter { it.id != videoId }
-                            continueWatching = continueWatching.filter { it.id != videoId }
-                            playlists = playlists.map { pl ->
-                                pl.copy(items = pl.items.filter { it.video.id != videoId })
-                            }.filter { it.items.isNotEmpty() }
-                            marksMap = marksMap.filterKeys { it != videoId }
+                            val current = marksMap[v.id]?.myWatched == true
+                            api.putMarks(v.id, MarkUpdateRequest(watched = !current))
+                            reloadMarks()
+                            AppLogger.i("HomeScreen", "toggle watched for ${v.id} → ${!current}")
                         } catch (e: Exception) {
-                            AppLogger.e("HomeScreen", "Delete video $videoId failed", e)
-                            // Best-effort: re-fetch full state on failure so any
-                            // partial UI inconsistency is corrected.
-                            try {
-                                val api = repo.getApi()
-                                allVideos = api.listVideos()
-                                playlists = api.listPlaylists()
-                                reloadMarks()
-                            } catch (_: Exception) {}
+                            AppLogger.e("HomeScreen", "toggle watched failed", e)
                         }
                     }
                 },
+                onToggleFavorite = {
+                    scope.launch {
+                        try {
+                            val api = repo.getApi()
+                            val current = marksMap[v.id]?.myFavorite == true
+                            api.putMarks(v.id, MarkUpdateRequest(favorite = !current))
+                            reloadMarks()
+                            AppLogger.i("HomeScreen", "toggle favorite for ${v.id} → ${!current}")
+                        } catch (e: Exception) {
+                            AppLogger.e("HomeScreen", "toggle favorite failed", e)
+                        }
+                    }
+                },
+                onPlay = {
+                    val list = continueWalkingListFor(v, continueWatching, allVideos, playlists)
+                    playList(null, list, v)
+                },
+                canDeleteVideos = canDeleteVideos,
+                onDeleteVideo = { pendingDeleteVideo = v },
                 onDismiss = { contextMenuVideo = null },
             )
         }
+
+        if (searchOpen) {
+            SearchOverlay(
+                allVideos = allVideos,
+                marksMap = marksMap,
+                baseUrl = baseUrl,
+                favoritesOnly = favoritesOnly,
+                onToggleFavorites = { favoritesOnly = it },
+                onPlay = { video, results ->
+                    searchOpen = false
+                    playList(null, results, video)
+                },
+                onDismiss = { searchOpen = false },
+            )
+        }
+    }
+
+    pendingDeleteVideo?.let { v ->
+        ConfirmDialog(
+            title = stringResource(R.string.confirm_delete_title),
+            message = stringResource(R.string.confirm_delete_text, v.title),
+            confirmLabel = stringResource(R.string.action_delete),
+            dismissLabel = stringResource(R.string.action_cancel),
+            destructive = true,
+            onConfirm = {
+                pendingDeleteVideo = null
+                val videoId = v.id
+                val videoTitle = v.title
+                scope.launch {
+                    try {
+                        val api = repo.getApi()
+                        api.deleteVideo(videoId)
+                        AppLogger.i("HomeScreen", "Deleted video $videoId ($videoTitle)")
+                        allVideos = allVideos.filter { it.id != videoId }
+                        continueWatching = continueWatching.filter { it.id != videoId }
+                        progressMap = progressMap.filterKeys { it != videoId }
+                        marksMap = marksMap.filterKeys { it != videoId }
+                        playlists = playlists.map { pl ->
+                            pl.copy(items = pl.items.filter { it.video.id != videoId })
+                        }.filter { it.items.isNotEmpty() }
+                    } catch (e: Exception) {
+                        AppLogger.e("HomeScreen", "Delete video $videoId failed", e)
+                        loadAll(initial = false, silent = true)
+                    }
+                }
+            },
+            onDismiss = { pendingDeleteVideo = null },
+        )
+    }
+
+    pendingMarkAllPlaylist?.let { pl ->
+        ConfirmDialog(
+            title = stringResource(R.string.confirm_mark_all_title),
+            message = stringResource(R.string.confirm_mark_all_text, pl.name),
+            confirmLabel = stringResource(R.string.home_mark_all_watched),
+            dismissLabel = stringResource(R.string.action_cancel),
+            destructive = false,
+            onConfirm = {
+                pendingMarkAllPlaylist = null
+                scope.launch {
+                    try {
+                        repo.getApi().markAllWatched(pl.id)
+                        reloadMarks()
+                    } catch (e: Exception) {
+                        AppLogger.e("HomeScreen", "markAllWatched ${pl.id} failed", e)
+                    }
+                }
+            },
+            onDismiss = { pendingMarkAllPlaylist = null },
+        )
     }
 }
 
@@ -492,20 +669,125 @@ private fun continueWalkingListFor(
 }
 
 @Composable
+private fun HeaderButton(label: String, active: Boolean, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (active) UTubeColors.BrandRed else UTubeColors.SurfaceVariant,
+            contentColor = if (active) Color.White else UTubeColors.TextPrimary,
+        ),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier.height(44.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+private fun HeaderToggle(label: String, active: Boolean, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (active) UTubeColors.BrandRed else UTubeColors.SurfaceVariant,
+            contentColor = if (active) Color.White else UTubeColors.TextPrimary,
+        ),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier.height(44.dp),
+    ) {
+        Text(if (active) "✓ $label" else label, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+private fun HomeSkeleton() {
+    val transition = rememberInfiniteTransition(label = "skeleton")
+    val shimmer by transition.animateFloat(
+        initialValue = 0.30f,
+        targetValue = 0.65f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "skeletonAlpha",
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = SCREEN_H_PADDING_DP.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .alpha(shimmer)
+                    .background(UTubeColors.SurfaceVariant, RoundedCornerShape(8.dp)),
+            )
+            Spacer(Modifier.width(12.dp))
+            Box(
+                Modifier
+                    .width(180.dp)
+                    .height(30.dp)
+                    .alpha(shimmer)
+                    .background(UTubeColors.SurfaceVariant, RoundedCornerShape(6.dp)),
+            )
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier
+                    .width(110.dp)
+                    .height(44.dp)
+                    .alpha(shimmer)
+                    .background(UTubeColors.SurfaceVariant, RoundedCornerShape(8.dp)),
+            )
+        }
+        repeat(3) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    Modifier
+                        .width(220.dp)
+                        .height(24.dp)
+                        .alpha(shimmer)
+                        .background(UTubeColors.SurfaceVariant, RoundedCornerShape(6.dp)),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().clipToBounds(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    repeat(6) {
+                        Box(
+                            Modifier
+                                .width(CARD_WIDTH_DP.dp)
+                                .height(CARD_HEIGHT_DP.dp)
+                                .alpha(shimmer)
+                                .background(UTubeColors.SurfaceVariant, RoundedCornerShape(10.dp)),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun GroupHeader(group: PlaylistGroup) {
-    val groupColor = try { Color(android.graphics.Color.parseColor(group.color)) } catch (_: Exception) { Color(0xFF6366f1) }
+    val groupColor = try {
+        Color(android.graphics.Color.parseColor(group.color))
+    } catch (_: Exception) {
+        Color(0xFF6366F1)
+    }
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = SCREEN_H_PADDING_DP.dp, end = SCREEN_H_PADDING_DP.dp, top = 12.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!group.icon.isNullOrEmpty()) {
-            Text(group.icon, color = groupColor, fontSize = 20.sp)
-            Spacer(Modifier.width(6.dp))
+            Text(group.icon, color = groupColor, fontSize = 22.sp)
+            Spacer(Modifier.width(8.dp))
         }
         Text(
             group.name.uppercase(),
             color = groupColor,
-            fontSize = 14.sp,
+            style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f),
         )
@@ -519,49 +801,59 @@ private fun VideoRow(
     onItemClick: (VideoItem) -> Unit,
     baseUrl: String = "",
     marksMap: Map<String, AllMarksEntry> = emptyMap(),
+    progressMap: Map<String, WatchProgress> = emptyMap(),
+    showProgressTime: Boolean = false,
     onItemLongPress: (VideoItem) -> Unit = {},
     onMarkAllWatched: (() -> Unit)? = null,
+    unwatchedCount: Int = 0,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = SCREEN_H_PADDING_DP.dp, end = SCREEN_H_PADDING_DP.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 title,
-                color = Color.White,
-                fontSize = 18.sp,
+                color = UTubeColors.TextPrimary,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
             )
-            if (onMarkAllWatched != null) {
+            if (onMarkAllWatched != null && unwatchedCount > 0) {
                 Button(
                     onClick = onMarkAllWatched,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF1F1F23),
-                        contentColor = Color.White,
+                        containerColor = UTubeColors.SurfaceVariant,
+                        contentColor = UTubeColors.TextPrimary,
                     ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.height(40.dp),
                 ) {
-                    Text("✓ Все просмотрено", fontSize = 11.sp)
+                    Text(
+                        stringResource(R.string.home_mark_all_watched) + " ($unwatchedCount)",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
                 }
             }
         }
         LazyRow(
-            // focusGroup() — same crash workaround as the outer LazyColumn.
             modifier = Modifier.focusGroup(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(horizontal = SCREEN_H_PADDING_DP.dp, vertical = 12.dp),
         ) {
             items(videos, key = { it.id }) { v ->
                 VideoCard(
                     video = v,
                     onClick = { onItemClick(v) },
                     onLongPress = { onItemLongPress(v) },
-                    modifier = Modifier.size(width = 200.dp, height = 130.dp),
+                    modifier = Modifier.size(width = CARD_WIDTH_DP.dp, height = CARD_HEIGHT_DP.dp),
                     baseUrl = baseUrl,
-                    watched = marksMap[v.id]?.watchedByAny == true,
-                    favorite = marksMap[v.id]?.favoriteByAny == true,
+                    watched = marksMap[v.id]?.myWatched == true,
+                    favorite = marksMap[v.id]?.myFavorite == true,
+                    progress = progressMap[v.id],
+                    showProgressTime = showProgressTime,
                 )
             }
         }
@@ -577,41 +869,83 @@ private fun VideoCard(
     baseUrl: String = "",
     watched: Boolean = false,
     favorite: Boolean = false,
+    progress: WatchProgress? = null,
+    showProgressTime: Boolean = false,
 ) {
-    // Focus-aware interaction source — lets us draw a prominent border when the
-    // D-pad lands on this card (closes cms754xak).
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
+    val focusScale by animateFloatAsState(
+        targetValue = if (isFocused) 1.08f else 1.0f,
+        animationSpec = tween(durationMillis = 140),
+        label = "cardFocusScale",
+    )
+    val scope = rememberCoroutineScope()
+    var centerKeyDown by remember { mutableStateOf(false) }
+    var longPressFired by remember { mutableStateOf(false) }
+    var holdJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
-    val baseModifier = if (isFocused) {
-        modifier
-            .border(width = 3.dp, color = Color(0xFFEF4444), shape = RoundedCornerShape(8.dp))
-    } else {
-        modifier
-    }
+    val shape = RoundedCornerShape(10.dp)
+    val watchedDesc = stringResource(R.string.badge_watched)
+    val favoriteDesc = stringResource(R.string.badge_favorite)
 
     Card(
-        onClick = onClick,
-        modifier = baseModifier.onKeyEvent { e ->
-            // TV remote: Menu key opens context menu.
-            // D-pad events (including right) are NOT intercepted — they go to
-            // standard Compose focus traversal (LazyRow scrolls horizontally).
-            if (e.type == KeyEventType.KeyDown && e.key == Key.Menu) {
-                AppLogger.i("VideoCard", "Menu key for video ${video.id}")
-                onLongPress()
-                true
-            } else {
-                false
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = focusScale
+                scaleY = focusScale
             }
-        },
-        interactionSource = interactionSource,
-        shape = RoundedCornerShape(8.dp),
+            .border(
+                width = if (isFocused) 3.dp else 0.dp,
+                color = if (isFocused) UTubeColors.BrandRed else Color.Transparent,
+                shape = shape,
+            )
+            .onPreviewKeyEvent { e ->
+                when {
+                    e.type == KeyEventType.KeyDown && e.key == Key.Menu -> {
+                        AppLogger.i("VideoCard", "Menu key for video ${video.id}")
+                        onLongPress()
+                        true
+                    }
+                    e.key == Key.DirectionCenter || e.key == Key.Enter -> {
+                        if (e.type == KeyEventType.KeyDown) {
+                            if (!centerKeyDown) {
+                                centerKeyDown = true
+                                longPressFired = false
+                                holdJob?.cancel()
+                                holdJob = scope.launch {
+                                    delay(600)
+                                    longPressFired = true
+                                    centerKeyDown = false
+                                    AppLogger.i("VideoCard", "long-press OK for video ${video.id}")
+                                    onLongPress()
+                                }
+                            }
+                            true
+                        } else if (e.type == KeyEventType.KeyUp) {
+                            centerKeyDown = false
+                            holdJob?.cancel(); holdJob = null
+                            if (!longPressFired) onClick()
+                            longPressFired = false
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false
+                }
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
+        shape = shape,
         colors = CardDefaults.cardColors(
-            containerColor = Color(0xFF1F1F23),
+            containerColor = if (isFocused) UTubeColors.CardFocused else UTubeColors.SurfaceVariant,
         ),
         elevation = CardDefaults.cardElevation(
-            defaultElevation = if (isFocused) 12.dp else 2.dp,
-            focusedElevation = 12.dp,
+            defaultElevation = if (isFocused) 14.dp else 2.dp,
+            focusedElevation = 14.dp,
         ),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -625,61 +959,40 @@ private fun VideoCard(
                     model = thumbUrl,
                     contentDescription = video.title,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(if (watched) 0.55f else 1f),
                 )
             } else {
-                Box(modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF2F2F35)))
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF2F2F35)),
+                )
             }
 
-            if (watched || favorite) {
-                Row(
+            if (watched) {
+                Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        .padding(8.dp)
+                        .size(28.dp)
+                        .background(Color(0xE610B981), RoundedCornerShape(6.dp))
+                        .semantics { contentDescription = watchedDesc },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    if (watched) {
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .background(Color(0xCC10B981), RoundedCornerShape(4.dp)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("✓", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    if (favorite) {
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .background(Color(0xCCF59E0B), RoundedCornerShape(4.dp)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("★", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
+                    Text("✓", color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 }
             }
-
-            // Duration + size badge (top-left). Only shown if at least one is non-zero,
-            // because the bot only fills these for freshly uploaded videos (closes cms755mb8).
-            val metaText = formatVideoMeta(video.duration, video.size)
-            if (metaText.isNotEmpty()) {
+            if (favorite) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(4.dp)
-                        .background(Color(0xCC000000), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .background(UTubeColors.Favorite, RoundedCornerShape(bottomEnd = 8.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .semantics { contentDescription = favoriteDesc },
                 ) {
-                    Text(
-                        metaText,
-                        color = Color.White,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
+                    Text("★", color = Color.Black, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -687,46 +1000,85 @@ private fun VideoCard(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .background(Color(0xCC000000))
-                    .padding(6.dp),
+                    .background(Color(0xB3000000))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
             ) {
-                Text(
-                    video.title,
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                video.publishedAt?.takeIf { it.isNotEmpty() }?.let { dateStr ->
+                Row(verticalAlignment = Alignment.Bottom) {
                     Text(
-                        text = formatPubDate(dateStr),
-                        color = Color.White.copy(alpha = 0.6f),
-                        fontSize = 9.sp,
+                        video.title,
+                        color = UTubeColors.TextPrimary,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val durationText = video.duration?.takeIf { it > 0f }?.let { formatDuration(it) }
+                    if (durationText != null) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            durationText,
+                            color = UTubeColors.TextPrimary,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+                val dateText = video.publishedAt?.takeIf { it.isNotEmpty() }?.let { formatPubDate(it) } ?: ""
+                val progressText = if (showProgressTime && progress != null && progress.positionSec > 0f) {
+                    formatProgressText(progress, video)
+                } else null
+                val subLine = listOfNotNull(
+                    dateText.takeIf { it.isNotEmpty() },
+                    progressText,
+                ).joinToString(" · ")
+                if (subLine.isNotEmpty()) {
+                    Text(
+                        text = subLine,
+                        color = UTubeColors.TextMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+
+            val fraction = progressFraction(progress, video)
+            if (fraction != null && fraction in 0.005f..0.995f) {
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(4.dp),
+                    color = UTubeColors.BrandRed,
+                    trackColor = Color.White.copy(alpha = 0.2f),
+                )
             }
         }
     }
 }
 
-/** Returns "MM:SS" or "H:MM:SS" for the duration, plus "NNN MB" if size > 0.
- *  Empty string when neither is available — caller decides whether to draw the badge. */
-private fun formatVideoMeta(duration: Float?, size: Long): String {
-    val parts = mutableListOf<String>()
-    if (duration != null && duration > 0f) {
-        val totalSec = duration.toLong()
-        val h = totalSec / 3600
-        val m = (totalSec % 3600) / 60
-        val s = totalSec % 60
-        parts += if (h > 0) String.format("%d:%02d:%02d", h, m, s)
-                 else String.format("%02d:%02d", m, s)
-    }
-    if (size > 0) {
-        val mb = size / 1_048_576L   // MiB
-        if (mb > 0) parts += "${mb} MB"
-        else parts += "${size / 1024L} KB"
-    }
-    return parts.joinToString(" · ")
+private fun progressFraction(progress: WatchProgress?, video: VideoItem): Float? {
+    if (progress == null) return null
+    val pos = progress.positionSec
+    if (pos <= 0f) return null
+    val dur = progress.durationSec?.takeIf { it > 0f } ?: video.duration?.takeIf { it > 0f } ?: return null
+    return (pos / dur).coerceIn(0f, 1f)
+}
+
+private fun formatProgressText(progress: WatchProgress, video: VideoItem): String? {
+    val pos = progress.positionSec
+    if (pos <= 0f) return null
+    val dur = progress.durationSec?.takeIf { it > 0f } ?: video.duration?.takeIf { it > 0f } ?: return null
+    return "${formatDuration(pos)} / ${formatDuration(dur)}"
+}
+
+fun formatDuration(seconds: Float): String {
+    val total = seconds.toLong()
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    return if (h > 0) String.format("%d:%02d:%02d", h, m, s)
+    else String.format("%02d:%02d", m, s)
 }
 
 private fun formatPubDate(iso: String): String {
@@ -735,5 +1087,7 @@ private fun formatPubDate(iso: String): String {
         val output = java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale("ru"))
         val date = input.parse(iso.take(19))
         if (date != null) output.format(date) else ""
-    } catch (_: Exception) { "" }
+    } catch (_: Exception) {
+        ""
+    }
 }

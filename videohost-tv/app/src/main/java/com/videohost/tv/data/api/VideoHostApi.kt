@@ -4,6 +4,7 @@ import com.videohost.tv.data.model.AllMarksResponse
 import com.videohost.tv.data.model.MarksBulkResponse
 import com.videohost.tv.data.model.PlaylistFull
 import com.videohost.tv.data.model.PlaylistGroup
+import com.videohost.tv.data.model.ProgressBulkResponse
 import com.videohost.tv.data.model.Session
 import com.videohost.tv.data.model.VideoItem
 import com.videohost.tv.data.model.VideoMark
@@ -37,6 +38,10 @@ interface VideoHostApi {
 
     @GET("api/videos/{id}/progress")
     suspend fun getProgress(@Path("id") id: String): WatchProgress
+
+    /** Bulk progress for the current user (single request on Home load). */
+    @GET("api/me/progress")
+    suspend fun getMyProgress(): ProgressBulkResponse
 
     @PUT("api/videos/{id}/progress")
     suspend fun putProgress(@Path("id") id: String, @Body body: WatchProgressUpdate)

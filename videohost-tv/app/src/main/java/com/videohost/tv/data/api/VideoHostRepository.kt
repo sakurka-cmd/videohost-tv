@@ -26,6 +26,7 @@ private val AUTOPLAY_NEXT_KEY = androidx.datastore.preferences.core.booleanPrefe
 private val SORT_DESC_KEY = androidx.datastore.preferences.core.booleanPreferencesKey("sort_desc")
 private val HIDE_WATCHED_KEY = androidx.datastore.preferences.core.booleanPreferencesKey("hide_watched")
 private val SPEED_PREFIX = "speed_"
+private val GLOBAL_SPEED_KEY = stringPreferencesKey("playback_speed_global")
 
 /**
  * Holds runtime state for the VideoHost client: base URL + session cookie.
@@ -74,15 +75,20 @@ class VideoHostRepository(private val context: Context) {
     suspend fun setHideWatched(value: Boolean) {
         context.dataStore.edit { it[HIDE_WATCHED_KEY] = value }
     }
+    // Global playback speed: works for "Continue watching", "Recently added"
+    // and playlists alike. Falls back to the old per-playlist key on upgrade.
     suspend fun getPlaybackSpeed(playlistId: String?): Float {
-        if (playlistId.isNullOrEmpty()) return 1.0f
-        val key = stringPreferencesKey(SPEED_PREFIX + playlistId)
-        return context.dataStore.data.map { it[key]?.toFloatOrNull() ?: 1.0f }.first()
+        val prefs = context.dataStore.data.first()
+        val global = prefs[GLOBAL_SPEED_KEY]?.toFloatOrNull()
+        if (global != null) return global
+        if (!playlistId.isNullOrEmpty()) {
+            val legacy = prefs[stringPreferencesKey(SPEED_PREFIX + playlistId)]?.toFloatOrNull()
+            if (legacy != null) return legacy
+        }
+        return 1.0f
     }
     suspend fun setPlaybackSpeed(playlistId: String?, speed: Float) {
-        if (playlistId.isNullOrEmpty()) return
-        val key = stringPreferencesKey(SPEED_PREFIX + playlistId)
-        context.dataStore.edit { it[key] = speed.toString() }
+        context.dataStore.edit { it[GLOBAL_SPEED_KEY] = speed.toString() }
     }
 
     /**

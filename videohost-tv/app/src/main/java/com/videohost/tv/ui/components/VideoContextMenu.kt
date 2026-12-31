@@ -14,8 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,20 +32,19 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.videohost.tv.R
 import com.videohost.tv.data.model.VideoItem
+import com.videohost.tv.ui.theme.UTubeColors
 
 /**
- * Long-press context menu for a video card. Opens as a centered Dialog with
- * D-pad navigation (up/down to select, OK to confirm, Back to dismiss).
- *
- * Shows current state of watched/favorite marks with checkmarks, and lets
- * the user toggle them without opening the player.
+ * Context menu for a video card. Opens via long-press OK or the Menu key.
+ * Fully D-pad controlled: Up/Down selects, OK activates, Back dismisses.
  */
 @Composable
 fun VideoContextMenu(
@@ -64,7 +62,7 @@ fun VideoContextMenu(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             dismissOnBackPress = true,
-            dismissOnClickOutside = false,  // TV: no pointer, dismiss only via Back
+            dismissOnClickOutside = false,
             usePlatformDefaultWidth = false,
         ),
     ) {
@@ -79,12 +77,8 @@ fun VideoContextMenu(
                 watched = watched,
                 favorite = favorite,
                 canDeleteVideos = canDeleteVideos,
-                onToggleWatched = {
-                    onToggleWatched()
-                },
-                onToggleFavorite = {
-                    onToggleFavorite()
-                },
+                onToggleWatched = onToggleWatched,
+                onToggleFavorite = onToggleFavorite,
                 onPlay = {
                     onPlay()
                     onDismiss()
@@ -113,27 +107,30 @@ private fun MenuContent(
 ) {
     val focusRequester = remember { FocusRequester() }
     var selectedIndex by remember { mutableStateOf(0) }
-    // Build menu items dynamically — 'delete' is only present when the user
-    // has delete permission. selectedIndex is clamped to the valid range.
-    val baseItems = mutableListOf("watched", "favorite", "play")
-    if (canDeleteVideos) baseItems.add("delete")
-    baseItems.add("close")
-    val items = baseItems.toList()
+    val items = buildList {
+        add("watched")
+        add("favorite")
+        add("play")
+        if (canDeleteVideos) add("delete")
+        add("close")
+    }
 
     LaunchedEffect(Unit) {
-        try { focusRequester.requestFocus() } catch (_: Exception) {}
+        try {
+            focusRequester.requestFocus()
+        } catch (_: Exception) {
+        }
     }
     LaunchedEffect(items.size) {
-        // Clamp selectedIndex if menu shrinks (e.g. after permission change)
         if (selectedIndex >= items.size) selectedIndex = 0
     }
 
     Column(
         modifier = Modifier
-            .width(440.dp)
-            .background(Color(0xFF1F1F23), RoundedCornerShape(12.dp))
-            .border(1.dp, Color(0xFFEF4444), RoundedCornerShape(12.dp))
-            .padding(20.dp)
+            .width(520.dp)
+            .background(UTubeColors.SurfaceVariant, RoundedCornerShape(14.dp))
+            .border(1.dp, UTubeColors.BrandRed, RoundedCornerShape(14.dp))
+            .padding(24.dp)
             .focusRequester(focusRequester)
             .focusable()
             .onPreviewKeyEvent { e ->
@@ -166,11 +163,9 @@ private fun MenuContent(
             },
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Title
         Text(
             text = video.title,
-            color = Color.White,
-            fontSize = 16.sp,
+            style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -178,40 +173,53 @@ private fun MenuContent(
         if (!video.publishedAt.isNullOrEmpty()) {
             Text(
                 text = video.publishedAt.take(10),
-                color = Color.White.copy(alpha = 0.5f),
-                fontSize = 11.sp,
+                style = MaterialTheme.typography.labelSmall,
+                color = UTubeColors.TextMuted,
             )
         }
         Spacer(Modifier.height(8.dp))
 
-        // Menu items — index must match the items list above
         var idx = 0
-        MenuRow(
-            label = if (watched) "✓ Просмотрено (снять)" else "✓ Отметить просмотрено",
-            selected = selectedIndex == idx,
-            accent = if (watched) Color(0xFF10B981) else Color.White,
-        ); idx++
-        MenuRow(
-            label = if (favorite) "★ Избранное (снять)" else "★ Добавить в избранное",
-            selected = selectedIndex == idx,
-            accent = if (favorite) Color(0xFFF59E0B) else Color.White,
-        ); idx++
-        MenuRow(
-            label = "▶ Смотреть",
-            selected = selectedIndex == idx,
-            accent = Color(0xFFEF4444),
-        ); idx++
-        if (canDeleteVideos) {
-            MenuRow(
-                label = "🗑 Удалить видео",
-                selected = selectedIndex == idx,
-                accent = Color(0xFFEF4444),
-            ); idx++
+        val watchedLabel = if (watched) {
+            stringResource(R.string.menu_watched_on)
+        } else {
+            stringResource(R.string.menu_watched_off)
         }
         MenuRow(
-            label = "✕ Закрыть",
+            label = watchedLabel,
             selected = selectedIndex == idx,
-            accent = Color.White.copy(alpha = 0.7f),
+            accent = if (watched) UTubeColors.Success else UTubeColors.TextPrimary,
+        ); idx++
+
+        val favoriteLabel = if (favorite) {
+            stringResource(R.string.menu_favorite_on)
+        } else {
+            stringResource(R.string.menu_favorite_off)
+        }
+        MenuRow(
+            label = favoriteLabel,
+            selected = selectedIndex == idx,
+            accent = if (favorite) UTubeColors.Favorite else UTubeColors.TextPrimary,
+        ); idx++
+
+        MenuRow(
+            label = stringResource(R.string.menu_play),
+            selected = selectedIndex == idx,
+            accent = UTubeColors.BrandRed,
+        ); idx++
+
+        if (canDeleteVideos) {
+            MenuRow(
+                label = stringResource(R.string.menu_delete),
+                selected = selectedIndex == idx,
+                accent = UTubeColors.ErrorRed,
+            ); idx++
+        }
+
+        MenuRow(
+            label = stringResource(R.string.action_close),
+            selected = selectedIndex == idx,
+            accent = UTubeColors.TextMuted,
         )
     }
 }
@@ -221,24 +229,24 @@ private fun MenuRow(label: String, selected: Boolean, accent: Color) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(52.dp)
             .background(
-                if (selected) Color(0xFF2F2F35) else Color.Transparent,
-                RoundedCornerShape(6.dp),
+                if (selected) UTubeColors.CardFocused else Color.Transparent,
+                RoundedCornerShape(8.dp),
             )
             .border(
-                width = if (selected) 1.dp else 0.dp,
+                width = if (selected) 2.dp else 0.dp,
                 color = if (selected) accent else Color.Transparent,
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(8.dp),
             )
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = label,
             color = accent,
-            fontSize = 14.sp,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         )
     }
 }

@@ -1,3 +1,136 @@
 <resources>
     <string name="app_name">UTube</string>
+
+    <!-- Common actions -->
+    <string name="action_retry">Повторить</string>
+    <string name="action_cancel">Отмена</string>
+    <string name="action_delete">Удалить</string>
+    <string name="action_close">Закрыть</string>
+    <string name="action_back">Назад</string>
+    <string name="action_save">Сохранить</string>
+    <string name="action_settings">Настройки</string>
+    <string name="action_search">Поиск</string>
+    <string name="action_logout">Выйти из аккаунта</string>
+    <string name="action_check_connection">Проверить соединение</string>
+    <string name="action_clear">Очистить</string>
+    <string name="action_send_logs">Отправить логи</string>
+
+    <!-- Home screen -->
+    <string name="home_search_hint">Поиск по названию</string>
+    <string name="home_favorites">★ Избранное</string>
+    <string name="home_hide_watched">Скрывать просмотренные</string>
+    <string name="home_sort_new">↓ Новые</string>
+    <string name="home_sort_old">↑ Старые</string>
+    <string name="home_continue_watching">Продолжить просмотр</string>
+    <string name="home_recently_added">Недавно добавленные</string>
+    <string name="home_watched">✓ Просмотрено</string>
+    <string name="home_unwatched_remaining">Ещё не просмотрено: %1$d</string>
+    <string name="home_mark_all_watched">✓ Всё просмотрено</string>
+    <string name="home_no_results">Ничего не найдено</string>
+    <string name="home_no_favorites">Пока нет избранных видео</string>
+    <string name="home_loading_error">Не удалось загрузить данные: %1$s</string>
+    <string name="home_not_approved">Аккаунт не одобрен администратором</string>
+    <string name="home_change_account">Сменить аккаунт</string>
+    <string name="home_server_settings">Настройки сервера</string>
+    <string name="home_first_run_hint">OK — смотреть · удерживайте OK или Menu — меню</string>
+    <string name="home_empty">Сервер пока не вернул видео. Проверьте адрес и аккаунт.</string>
+    <string name="badge_watched">Просмотрено</string>
+    <string name="badge_favorite">В избранном</string>
+
+    <!-- Context menu -->
+    <string name="menu_watched_on">✓ Просмотрено (снять)</string>
+    <string name="menu_watched_off">✓ Отметить просмотрено</string>
+    <string name="menu_favorite_on">★ В избранном (снять)</string>
+    <string name="menu_favorite_off">★ Добавить в избранное</string>
+    <string name="menu_play">▶ Смотреть</string>
+    <string name="menu_delete">🗑 Удалить видео</string>
+
+    <!-- Confirm dialogs -->
+    <string name="confirm_delete_title">Удалить видео?</string>
+    <string name="confirm_delete_text">Видео «%1$s» будет удалено с сервера. Действие необратимо.</string>
+    <string name="confirm_mark_all_title">Отметить всё просмотренным?</string>
+    <string name="confirm_mark_all_text">Все видео в плейлисте «%1$s» будут отмечены как просмотренные для вашего аккаунта.</string>
+    <string name="confirm_clear_logs_title">Очистить логи?</string>
+    <string name="confirm_clear_logs_text">Все локальные логи и отчёты о сбоях будут удалены.</string>
+    <string name="confirm_url_change_title">Сменить сервер?</string>
+    <string name="confirm_url_change_text">Текущая сессия будет сброшена, потребуется войти заново на новом адресе.</string>
+    <string name="confirm_logout_title">Выйти из аккаунта?</string>
+    <string name="confirm_logout_text">Сохранённая сессия будет удалена, для доступа нужно будет войти снова.</string>
+
+    <!-- Player -->
+    <string name="player_error_title">Ошибка воспроизведения</string>
+    <string name="player_retry">Повторить</string>
+    <string name="player_exit">Выйти</string>
+    <string name="player_action_menu">Действия</string>
+    <string name="player_pause">Пауза</string>
+    <string name="player_resume">Продолжить</string>
+    <string name="player_speed">Скорость: %1$s</string>
+    <string name="player_speed_overlay">Скорость: %1$sx</string>
+    <string name="player_subtitles">Субтитры: %1$s</string>
+    <string name="player_subtitles_off">Выкл</string>
+    <string name="player_subtitles_ru">Русский</string>
+    <string name="player_subtitles_en">English</string>
+    <string name="player_watched_toggle">Просмотрено: %1$s</string>
+    <string name="player_favorite_toggle">Избранное: %1$s</string>
+    <string name="player_previous">Предыдущее видео</string>
+    <string name="player_next">Следующее видео</string>
+    <string name="player_on">вкл</string>
+    <string name="player_off">выкл</string>
+    <string name="player_hint">OK — пауза · удерживайте OK — меню · ←/→ — перемотка</string>
+    <string name="player_next_title">Далее: %1$s</string>
+
+    <!-- Login -->
+    <string name="login_title">Войдите в свой аккаунт</string>
+    <string name="login_username">Имя пользователя</string>
+    <string name="login_password">Пароль</string>
+    <string name="login_show_password">Показать пароль</string>
+    <string name="login_submit">Войти</string>
+    <string name="login_submitting">Вход…</string>
+    <string name="login_server_label">Сервер: %1$s</string>
+    <string name="login_server_not_set">Адрес сервера не задан</string>
+    <string name="login_fill_fields">Заполните оба поля</string>
+    <string name="login_invalid_credentials">Неверный логин или пароль</string>
+    <string name="login_pending">Заявка ожидает одобрения администратора</string>
+    <string name="login_server_error">Ошибка сервера. Проверьте адрес.</string>
+    <string name="login_http_error">Ошибка (%1$d)</string>
+    <string name="login_connect_failed">Не удалось подключиться к серверу</string>
+    <string name="login_timeout">Таймаут подключения</string>
+    <string name="login_unknown_host">Сервер не найден</string>
+    <string name="login_error_generic">Ошибка: %1$s</string>
+    <string name="login_settings_server">Настройки сервера</string>
+    <string name="login_check_connection">Проверить соединение</string>
+    <string name="login_checking">Проверка соединения…</string>
+    <string name="login_server_ok">Сервер доступен</string>
+    <string name="login_server_status">Статус сервера: %1$s</string>
+    <string name="login_server_unreachable">Нет связи с сервером: %1$s</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Настройки UTube</string>
+    <string name="settings_server_url">Адрес сервера UTube</string>
+    <string name="settings_server_placeholder">http://your-server:3002</string>
+    <string name="settings_url_empty">URL не может быть пустым</string>
+    <string name="settings_url_scheme">URL должен начинаться с http:// или https://</string>
+    <string name="settings_autoplay">Автоплей следующего видео</string>
+    <string name="settings_hide_watched">Скрывать просмотренные</string>
+    <string name="settings_diagnostics">Диагностика</string>
+    <string name="settings_version">Версия приложения: %1$s (%2$d)</string>
+    <string name="settings_checking">Проверка соединения…</string>
+    <string name="settings_server_ok">Сервер доступен</string>
+    <string name="settings_server_status">Статус сервера: %1$s</string>
+    <string name="settings_server_unreachable">Нет связи с сервером: %1$s</string>
+    <string name="settings_collect_logs">Сбор логов…</string>
+    <string name="settings_logs_collected">Логи собраны (%1$d символов) — выберите приложение</string>
+    <string name="settings_logs_no_app">Не найдено приложение для отправки. Логи сохранены в файл: %1$s</string>
+    <string name="settings_logs_saved_file">Логи сохранены в файл: %1$s</string>
+    <string name="settings_logs_saved_clipboard">Логи скопированы в буфер обмена</string>
+    <string name="settings_logs_cleared">Логи очищены</string>
+    <string name="settings_session">Вы вошли как %1$s</string>
+    <string name="settings_back">Назад</string>
+
+    <!-- Splash / navigation -->
+    <string name="splash_loading">Загрузка…</string>
+
+    <!-- Subtitle / language labels -->
+    <string name="lang_ru">Русский</string>
+    <string name="lang_en">English</string>
 </resources>

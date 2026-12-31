@@ -19,6 +19,8 @@ data class VideoItem(
     val hasSubtitles: Boolean = false,
     // ISO 639-1 language code for the subtitle track (e.g. "ru", "en").
     val subtitleLanguage: String? = null,
+    // All available subtitle languages for this video (e.g. ["ru", "en"]).
+    val subtitleLanguages: List<String> = emptyList(),
 )
 
 @Serializable
@@ -85,6 +87,19 @@ data class Session(
 
 @Serializable
 data class WatchProgress(
+    val positionSec: Float = 0f,
+    val durationSec: Float? = null,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class ProgressBulkResponse(
+    val progress: List<ProgressBulkEntry> = emptyList(),
+)
+
+@Serializable
+data class ProgressBulkEntry(
+    val videoId: String,
     val positionSec: Float = 0f,
     val durationSec: Float? = null,
     val updatedAt: String? = null,

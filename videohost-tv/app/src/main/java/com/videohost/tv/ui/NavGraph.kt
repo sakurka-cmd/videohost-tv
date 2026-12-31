@@ -3,18 +3,20 @@ package com.videohost.tv.ui
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.videohost.tv.data.api.VideoHostRepository
 import com.videohost.tv.data.api.LoginRequest
+import com.videohost.tv.data.api.VideoHostRepository
 import com.videohost.tv.ui.screens.home.HomeScreen
 import com.videohost.tv.ui.screens.login.LoginScreen
-import com.videohost.tv.ui.screens.player.PlayerScreen
 import com.videohost.tv.ui.screens.player.PlaybackTarget
+import com.videohost.tv.ui.screens.player.PlayerScreen
 import com.videohost.tv.ui.screens.settings.SettingsScreen
+import com.videohost.tv.ui.screens.splash.SplashScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -30,30 +32,12 @@ object Routes {
     const val Player = "player"
 }
 
-/**
- * Process CLI intent extras passed via `adb shell am start -e ...`.
- *
- * Supported extras:
- *   -e server_url "http://192.168.0.3:3002"
- *       Persist server URL to DataStore. App will then navigate to Login.
- *   -e username "x4" -e password "x4"
- *       Auto-login with given credentials. Requires server_url to be set
- *       (either previously or in the same intent).
- *
- * Example (full provisioning via adb):
- *   adb shell am start -n com.videohost.tv/.MainActivity \
- *     -e server_url "http://192.168.0.3:3002" \
- *     -e username "x4" -e password "x4"
- *
- * Returns a PendingAction describing what should happen next in NavGraph.
- */
 suspend fun processIntentExtras(
     repo: VideoHostRepository,
     serverUrl: String?,
     username: String?,
     password: String?,
 ): PendingAction {
-    // 1. Persist server URL if provided
     if (!serverUrl.isNullOrEmpty()) {
         val cleaned = serverUrl.trim().trimEnd('/')
         if (cleaned.startsWith("http://") || cleaned.startsWith("https://")) {
@@ -61,13 +45,11 @@ suspend fun processIntentExtras(
             Log.i("NavGraph", "CLI: server_url set to $cleaned")
         }
     }
-    // 2. Auto-login if both username and password provided
     if (!username.isNullOrEmpty() && !password.isNullOrEmpty()) {
         return withContext(Dispatchers.IO) {
             try {
                 val api = repo.getApi()
                 val session = api.login(LoginRequest(username, password))
-                repo.setSessionCookie(session.id)
                 Log.i("NavGraph", "CLI: logged in as ${session.username} (id=${session.id})")
                 PendingAction.GoHome
             } catch (e: Exception) {
@@ -76,7 +58,6 @@ suspend fun processIntentExtras(
             }
         }
     }
-    // 3. Only server_url was provided — go to Login screen
     return if (!serverUrl.isNullOrEmpty()) PendingAction.GoLogin else PendingAction.ProceedNormally
 }
 
@@ -89,20 +70,19 @@ sealed class PendingAction {
 @Composable
 fun NavGraph(repo: VideoHostRepository, serverUrl: String? = null, username: String? = null, password: String? = null) {
     val nav = rememberNavController()
+    val scope = rememberCoroutineScope()
 
     NavHost(navController = nav, startDestination = Routes.Splash) {
 
         composable(Routes.Splash) {
+            SplashScreen()
             LaunchedEffect(Unit) {
-                // Process CLI intent extras first (if any)
                 val action = processIntentExtras(repo, serverUrl, username, password)
                 val url = repo.serverUrlFlow.first()
                 val session = repo.sessionCookieFlow.first()
                 when {
-                    // CLI override: explicit actions take precedence
                     action is PendingAction.GoHome -> nav.navigate(Routes.Home) { popUpTo(0) }
                     action is PendingAction.GoLogin -> nav.navigate(Routes.Login) { popUpTo(0) }
-                    // Normal flow
                     url.isEmpty() -> nav.navigate(Routes.Settings) { popUpTo(0) }
                     session.isEmpty() -> nav.navigate(Routes.Login) { popUpTo(0) }
                     else -> nav.navigate(Routes.Home) { popUpTo(0) }
@@ -114,7 +94,39 @@ fun NavGraph(repo: VideoHostRepository, serverUrl: String? = null, username: Str
             SettingsScreen(
                 repo = repo,
                 onDone = {
-                    nav.navigate(Routes.Login) { popUpTo(0) }
+                    scope.launch {
+                        val url = repo.serverUrlFlow.first()
+                        val session = repo.sessionCookieFlow.first()
+                        val previousRoute = nav.previousBackStackEntry?.destination?.route
+                        when {
+                            url.isEmpty() -> Unit
+                            session.isEmpty() -> nav.navigate(Routes.Login) { popUpTo(0) }
+                            previousRoute == Routes.Home -> nav.popBackStack()
+                            else -> nav.navigate(Routes.Home) { popUpTo(0) }
+                        }
+                    }
+                },
+                onBack = {
+                    val previousRoute = nav.previousBackStackEntry?.destination?.route
+                    if (previousRoute == Routes.Home || previousRoute == Routes.Login) {
+                        nav.popBackStack()
+                    } else {
+                        scope.launch {
+                            val url = repo.serverUrlFlow.first()
+                            val session = repo.sessionCookieFlow.first()
+                            when {
+                                url.isEmpty() -> Unit
+                                session.isEmpty() -> nav.navigate(Routes.Login) { popUpTo(0) }
+                                else -> nav.navigate(Routes.Home) { popUpTo(0) }
+                            }
+                        }
+                    }
+                },
+                onLogout = {
+                    scope.launch {
+                        repo.clearSession()
+                        nav.navigate(Routes.Login) { popUpTo(0) }
+                    }
                 },
             )
         }
@@ -134,13 +146,14 @@ fun NavGraph(repo: VideoHostRepository, serverUrl: String? = null, username: Str
         composable(Routes.Home) {
             HomeScreen(
                 repo = repo,
-                onPlayVideo = { playlistId, videoId, allIds, allTitles, allHasSubtitles ->
+                onPlayVideo = { playlistId, videoId, allIds, allTitles, allHasSubtitles, allSubtitleLanguages ->
                     val target = PlaybackTarget(
                         playlistId = playlistId,
                         videoId = videoId,
                         allVideoIds = allIds,
                         allVideoTitles = allTitles,
                         allVideoHasSubtitles = allHasSubtitles,
+                        allVideoSubtitleLanguages = allSubtitleLanguages,
                     )
                     val json = Json.encodeToString(PlaybackTarget.serializer(), target)
                     val encoded = URLEncoder.encode(json, "UTF-8")
@@ -150,7 +163,7 @@ fun NavGraph(repo: VideoHostRepository, serverUrl: String? = null, username: Str
                     nav.navigate(Routes.Settings)
                 },
                 onLogout = {
-                    kotlinx.coroutines.MainScope().launch {
+                    scope.launch {
                         repo.clearSession()
                         nav.navigate(Routes.Login) { popUpTo(0) }
                     }
@@ -163,19 +176,9 @@ fun NavGraph(repo: VideoHostRepository, serverUrl: String? = null, username: Str
             arguments = listOf(navArgument("target") { type = NavType.StringType }),
         ) { backStackEntry ->
             // Navigation's NavType.StringType already URL-decodes the argument
-            // value once. Calling URLDecoder.decode() again here causes a
-            // CRASH when a video title contains '%' (e.g. "99% der Menschen
-            // kochen Lachs falsch!") — the second decode tries to interpret
-            // '%' as a hex escape and throws IllegalArgumentException on
-            // patterns like "%+d", "%2 ", etc.
-            //
-            // Fix: use the raw argument value directly. URLEncoder.encode()
-            // on the sender side made the JSON safe to pass through the
-            // nav route, and navigation already undid that encoding.
+            // value once. Do NOT call URLDecoder.decode() again: a video title
+            // containing '%' would crash the decoder.
             val json = backStackEntry.arguments?.getString("target") ?: ""
-            // Defensive: if decoding fails for any reason, pop back instead
-            // of crashing the whole app. The previous behaviour was a hard
-            // crash that kicked the user to the home screen.
             val target = try {
                 Json.decodeFromString(PlaybackTarget.serializer(), json)
             } catch (e: Exception) {

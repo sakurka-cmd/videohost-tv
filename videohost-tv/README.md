@@ -2,30 +2,35 @@
 
 Native Android TV application for [VideoHost](https://github.com/sakurka-cmd/videohost) — viewing only (no upload or playlist-create features). Built with Kotlin + Jetpack Compose + Media3 ExoPlayer.
 
-Current version: **2.7.3** (versionCode 35). Playback is implemented entirely in Compose (`PlayerScreen`) — there is no `PlayerActivity` or XML layout.
+Current version: **2.8.0** (versionCode 36). Playback is implemented entirely in Compose (`PlayerScreen`) — there is no `PlayerActivity` or XML layout.
 
 ## Features
 
-- **Netflix-style rows on the home screen:**
-  - *Continue watching* — videos with a saved playback position
+- **Home screen (D-pad-first, safe-area aware):**
+  - *Continue watching* — videos with saved playback position, progress bar and `mm:ss / mm:ss`
   - *Recently added* — last 20 uploads across all videos
-  - One row per playlist (sorted by `PlaylistItem.order`, which the yt2tg bot sets chronologically by YouTube `publishedAt`)
-  - Playlists are grouped by `PlaylistGroup` (color + icon); ungrouped playlists appear at the bottom
-- **D-pad-controlled video player (Media3 ExoPlayer):**
-  - `OK` / `Enter` — play / pause
-  - `←` / `→` (single tap) — seek ±10 seconds
-  - `←` / `→` (long-press / hold) — **continuous seek with acceleration** (YouTube-style): after 400ms hold, starts seeking every 200ms; delta accelerates 10s → 20s → 30s every 5 ticks. Visual indicator overlay (`◀◀ 10s` / `▶▶ 30s`) with pulse animation.
+  - One row per playlist (sorted by `PlaylistItem.order`), grouped by `PlaylistGroup` (color + icon)
+  - Full-screen **search overlay** (title match, optional favorites filter, D-pad results)
+  - Filters: sort new/old, hide watched, favorites only
+  - Personal marks (`myWatched` / `myFavorite`) loaded via `/api/videos/all-marks`; watched cards are dimmed with a check, favorites show a ribbon
+  - Skeleton loading, error state with Retry / Server settings / Change account, empty states
+  - Long-press `OK` or `Menu` on a card opens a context menu: play, toggle watched/favorite, delete (if `canDeleteVideos`)
+  - Confirmation dialogs for video deletion, mark-all-watched, logout, URL change and log clearing
+  - Background refresh every 30 s; progress loaded in bulk via `/api/me/progress` with per-video fallback
+- **Player (Media3 ExoPlayer):**
+  - `OK` / `Enter` — play / pause; hold 550 ms or press `Menu` — action menu (pause, speed, subtitles, marks, prev/next)
+  - `←` / `→` — seek ±10 s; hold for continuous seek with acceleration (10 s → 20 s → 30 s)
   - `↑` / `↓` — previous / next video in the current list
-  - `Back` — save progress and close the player
-  - On video end: clears saved progress (so the next viewing starts from the beginning) and auto-advances to the next video
-  - Video title displayed in the controls overlay (updates on next/prev/auto-advance)
-- **Resume position sync** — automatically resumes from the saved position when a video is opened. Position is saved to the server every 5 seconds, so it stays in sync across web, mobile, and TV.
-- **Video marks** — toggle "watched" (`✓ Просм.`) and "favorite" (`★ Избр.`) from the player control bar. Marks are synced to the server (`/api/videos/{id}/marks`) and displayed as badges on thumbnails in the home screen (bulk-loaded via `/api/videos/all-marks`).
-- **Mark all watched** — a `✓ Все просмотрено` button on every playlist row marks all videos in that playlist as watched (`POST /api/playlists/{id}/mark-all-watched`).
-- **Playback speed control** — cycle through 0.5x / 1x / 1.25x / 1.5x / 1.75x / 2x via the player control bar. The selected speed is persisted per-playlist in DataStore and restored on next playback.
-- **Login screen** — username/password from VideoHost (cookie `vh_session` persisted in DataStore).
-- **Settings screen** — the VideoHost URL is configured on first launch and can be changed later via the Settings button on the home screen.
-- **Thumbnails** — loaded from `/api/videos/{id}/thumbnail` (the backend serves a local file or generates one on-the-fly via ffmpeg; YouTube URLs are cleared by the backend since YouTube is blocked on the TV).
+  - `Back` — save progress and close
+  - Subtitles language selection (RU / EN / off, only available tracks)
+  - Playback speed 0.5x–2x, now a global preference across playlists
+  - "Next: …" hint before autoplay advance; video end marks watched and clears progress
+  - Buffering spinner, buffered-error screen with Retry / Exit, saved progress every 5 s
+- **Login / Settings / Splash:**
+  - Login: server URL with connection check, IME Next/Done, password visibility toggle, pending-approval message
+  - Settings: check server, autoplay toggle, hide-watched toggle, URL change with confirmation, logout, version, collect/copy/save logs and clear logs with confirmation
+  - Splash screen while restoring the saved session
+- **Thumbnails** — `/api/videos/{id}/thumbnail` (local file or ffmpeg-generated; YouTube URLs cleared by backend).
 - **CLI provisioning via adb** — configure server URL and login credentials in one command without touching the UI:
   ```bash
   adb shell am start -n com.videohost.tv/.MainActivity \
@@ -34,7 +39,7 @@ Current version: **2.7.3** (versionCode 35). Playback is implemented entirely in
     -e password "x4"
   ```
   The app persists the URL to DataStore, auto-logs in, and navigates straight to the home screen. Useful for automated deployment to multiple TV boxes.
-- **Unified APK signing** — a stable release keystore (`app/videohost-release.keystore`) is committed to the repo and used for both debug and release builds. This prevents `INSTALL_FAILED_UPDATE_INCOMPATIBLE` when updating APK across different build machines (each machine has its own auto-generated debug keystore).
+- **Unified APK signing** — debug and release use the same signing config. The keystore and `keystore.properties` are machine-local and gitignored; CI supplies them via secrets. This prevents `INSTALL_FAILED_UPDATE_INCOMPATIBLE` when updating across build machines.
 
 ## Installation
 
@@ -77,14 +82,16 @@ export ANDROID_HOME=/path/to/android-sdk
 # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-For a release build, generate a keystore and reference it in `app/build.gradle.kts` via `signingConfigs`, then run `./gradlew assembleRelease`.
+For a release build, place the keystore at `app/videohost-release.keystore` (or set `storeFile` in `../keystore.properties`) and provide `KEYSTORE_PASSWORD` / `KEY_PASSWORD` (or `storePassword` / `keyPassword` in `keystore.properties`), then run `./gradlew assembleRelease`.
+
+A debug-signed local APK is produced at `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Tech stack
 
 | Library | Version | Purpose |
 |---------|---------|---------|
-| Kotlin | 1.9.24 | Language |
-| Compose BOM | 2024.06.00 | UI toolkit |
+| Kotlin | 2.0.21 | Language |
+| Compose BOM | 2024.09.03 | UI toolkit |
 | Material3 | (BOM-managed) | Components |
 | Media3 ExoPlayer | 1.3.1 | Video player |
 | Retrofit | 2.11.0 | HTTP client |
@@ -110,22 +117,29 @@ For a release build, generate a keystore and reference it in `app/build.gradle.k
 
 ```
 app/src/main/java/com/videohost/tv/
-├── MainActivity.kt                  # Entry point, dark MaterialTheme
+├── MainActivity.kt                  # Entry point, UTubeTheme
 ├── data/
 │   ├── api/
-│   │   ├── VideoHostApi.kt          # Retrofit interface (15 endpoints)
-│   │   └── VideoHostRepository.kt   # DataStore + OkHttp + cookie + playback speed
-│   └── model/Models.kt              # DTOs (VideoItem, Playlist, PlaylistGroup,
-│                                    #   PlaylistFull, PlaylistItem, Session,
-│                                    #   WatchProgress, VideoMark, MarksBulk*)
+│   │   ├── VideoHostApi.kt          # Retrofit interface
+│   │   └── VideoHostRepository.kt   # DataStore, OkHttp cookie jar, global speed
+│   └── model/Models.kt              # DTOs (VideoItem, PlaylistGroup, marks, progress)
+├── logging/AppLogger.kt             # In-memory + file logs, share/clear
 └── ui/
     ├── NavGraph.kt                  # Routes: splash → settings/login/home/player
+    ├── theme/UTubeTheme.kt          # Brand colors, dark theme, typography
+    ├── components/
+    │   ├── ConfirmDialog.kt
+    │   ├── VideoContextMenu.kt
+    │   └── PlayerActionMenu.kt
     └── screens/
         ├── login/LoginScreen.kt
         ├── settings/SettingsScreen.kt
-        ├── home/HomeScreen.kt       # Netflix-rows + groups + mark badges + mark-all-watched
+        ├── splash/SplashScreen.kt
+        ├── home/
+        │   ├── HomeScreen.kt        # Rows, filters, search, marks, confirmations
+        │   └── SearchOverlay.kt
         └── player/
-            ├── PlayerScreen.kt      # ExoPlayer + D-pad + marks toggle + speed control
+            ├── PlayerScreen.kt      # ExoPlayer + D-pad + menus + subtitles
             └── PlaybackTarget.kt    # Serialized playback target
 ```
 
@@ -138,6 +152,7 @@ app/src/main/java/com/videohost/tv/
 | `GET` | `/api/playlists` | List all playlists with items |
 | `GET` | `/api/playlist-groups` | List playlist groups (color + icon) for grouping rows |
 | `GET` | `/api/videos` | List all videos |
+| `GET` | `/api/me/progress` | Bulk playback progress for current user (home screen) |
 | `GET` | `/api/videos/:id/progress` | Get saved playback position |
 | `PUT` | `/api/videos/:id/progress` | Save current playback position |
 | `DELETE` | `/api/videos/:id/progress` | Clear progress when video ends |
@@ -146,15 +161,25 @@ app/src/main/java/com/videohost/tv/
 | `GET` | `/api/videos/:id/marks` | Get current user's marks (watched, favorite) for a video |
 | `PUT` | `/api/videos/:id/marks` | Partial update of marks (watched and/or favorite) |
 | `DELETE` | `/api/videos/:id/marks` | Clear all marks for a video |
-| `GET` | `/api/me/marks` | Bulk list of all current user's marks (for badge display on home screen) |
+| `GET` | `/api/videos/all-marks` | Aggregated marks across users (watched/favorite badges) |
+| `GET` | `/api/videos/:id/subtitles?lang=ru\|en` | WebVTT subtitle track |
+| `DELETE` | `/api/videos/:id` | Delete video (permission `canDeleteVideos`) |
 | `POST` | `/api/playlists/:id/mark-all-watched` | Mark every video in a playlist as watched |
 
 ## Known limitations
 
 - No upload / playlist creation (intentional — use the VideoHost web UI or the [yt2tg-bot](https://github.com/sakurka-cmd/yt2tg-bot) for that)
-- No search
+- QR-code TV login is not implemented yet (requires new server-side endpoints)
+- Bulk progress endpoint `/api/me/progress` requires an updated backend; the app falls back to per-video requests
 
 ## Changelog
+
+### v2.8.0 (2026-12-31)
+- **UX/UI review pass:** dark UTube theme, typography scale (>=12 sp), safe-area padding, skeleton/error/empty states, splash screen.
+- **Home:** search overlay, favorites/hide-watched/sort filters, personal marks, progress bars, 30 s refresh, confirmations for delete/mark-all, context menu on long-press OK/Menu, mark-all counter.
+- **Player:** hold-OK/Menu action menu, RU/EN/off subtitles, global playback speed, "Next" hint, focusable error/retry, mark watched on end.
+- **Login/Settings:** server URL check, password toggle, pending-approval feedback, confirmations for URL change/logout/clear logs, log file fallback.
+- **Fixes:** old intent bug (`setSessionCookie(session.id)` in `processIntentExtras`), single safe-area layout, bulk progress endpoint with fallback, Back handling.
 
 ### v2.7.3 (2026-11-17)
 - **brand:** UTube logo — new launcher icons, adaptive icon (safe zone) and Android TV banner.
