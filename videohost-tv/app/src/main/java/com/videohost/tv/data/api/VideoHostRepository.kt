@@ -88,7 +88,11 @@ class VideoHostRepository(private val context: Context) {
         return 1.0f
     }
     suspend fun setPlaybackSpeed(playlistId: String?, speed: Float) {
-        context.dataStore.edit { it[GLOBAL_SPEED_KEY] = speed.toString() }
+        if (playlistId.isNullOrEmpty()) {
+            context.dataStore.edit { it[GLOBAL_SPEED_KEY] = speed.toString() }
+        } else {
+            context.dataStore.edit { it[stringPreferencesKey(SPEED_PREFIX + playlistId)] = speed.toString() }
+        }
     }
 
     /**
